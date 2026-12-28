@@ -67,6 +67,7 @@ import org.apache.paimon.schema.FileSystemSchemaManager;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.SchemaChange;
 import org.apache.paimon.schema.SchemaManager;
+import org.apache.paimon.schema.SchemaValidation;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FormatTable;
 import org.apache.paimon.table.Instant;
@@ -99,6 +100,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.apache.paimon.CoreOptions.BRANCH;
+import static org.apache.paimon.CoreOptions.FIELD_ID_ONE_BASED;
 import static org.apache.paimon.CoreOptions.PATH;
 import static org.apache.paimon.CoreOptions.TYPE;
 import static org.apache.paimon.catalog.CatalogUtils.checkNotBranch;
@@ -745,6 +747,20 @@ public class RESTCatalog implements Catalog {
         // client-side here: a round-tripped schema of an internal table may carry the synthetic
         // path option, and the server remains the authority for replace semantics.
         validateCatalogManagedPartitionOptions(newSchema.options());
+        try {
+            Table existing = getTable(identifier);
+            String fieldIdOneBased = FIELD_ID_ONE_BASED.key();
+            SchemaValidation.validateFieldIdOneBasedChange(
+                    existing.options().get(fieldIdOneBased),
+                    newSchema.options().get(fieldIdOneBased));
+        } catch (TableNotExistException e) {
+            // mirror the NoSuchResourceException branch below so that adding this pre-check
+            // does not change the not-exists contract
+            if (!ignoreIfNotExists) {
+                throw new TableNotExistException(identifier);
+            }
+            return;
+        }
         try {
             api.replaceTable(identifier, newSchema);
         } catch (NoSuchResourceException e) {

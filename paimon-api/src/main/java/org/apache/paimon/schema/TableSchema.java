@@ -19,6 +19,7 @@
 package org.apache.paimon.schema;
 
 import org.apache.paimon.CoreOptions;
+import org.apache.paimon.options.Options;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.RowType;
 import org.apache.paimon.utils.JsonSerdeUtil;
@@ -422,6 +423,9 @@ public class TableSchema implements Serializable {
         List<String> primaryKeys = schema.primaryKeys();
         Map<String, String> options = schema.options();
         int highestFieldId = RowType.currentHighestFieldId(fields);
+        if (highestFieldId < 0 && Options.fromMap(options).get(CoreOptions.FIELD_ID_ONE_BASED)) {
+            highestFieldId = 0;
+        }
 
         return new TableSchema(
                 schemaId,

@@ -18,14 +18,18 @@
 
 package org.apache.paimon.format.parquet;
 
+import org.apache.paimon.schema.Schema;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.types.ArrayType;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataTypes;
 import org.apache.paimon.types.EdgeAlgorithm;
 import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.RowType;
+import org.apache.paimon.types.ShiftFieldId;
 
 import org.apache.parquet.schema.ColumnOrder;
+import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
@@ -33,7 +37,9 @@ import org.apache.parquet.schema.Types;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.apache.paimon.format.parquet.ParquetSchemaConverter.convertToPaimonRowType;
 import static org.apache.paimon.format.parquet.ParquetSchemaConverter.convertToParquetMessageType;
@@ -449,5 +455,50 @@ public class ParquetSchemaConverterTest {
                                                                         DataTypes.INT())
                                                                 .notNull())))))
                 .isEqualTo(convertToPaimonRowType(oldAvroListOfMaps));
+    }
+
+    @Test
+    public void testOneBasedFieldIdsInParquetSchema() {
+        Schema schema =
+                Schema.newBuilder()
+                        .column("pt", DataTypes.STRING())
+                        .column("k", DataTypes.INT())
+                        .column(
+                                "nested",
+                                DataTypes.ROW(
+                                        DataTypes.FIELD(0, "a", DataTypes.INT()),
+                                        DataTypes.FIELD(1, "b", DataTypes.STRING())))
+                        .column("tags", DataTypes.ARRAY(DataTypes.STRING()))
+                        .column("props", DataTypes.MAP(DataTypes.STRING(), DataTypes.INT()))
+                        .build();
+
+        MessageType messageType =
+                convertToParquetMessageType(ShiftFieldId.shift(schema.rowType(), 1));
+        List<Integer> ids = new ArrayList<>();
+        collectParquetFieldIds(messageType, ids);
+        Assertions.assertThat(ids)
+                .doesNotHaveDuplicates()
+                .containsExactly(
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        SpecialFields.getArrayElementFieldId(6, 1),
+                        7,
+                        SpecialFields.getMapKeyFieldId(7, 1),
+                        SpecialFields.getMapValueFieldId(7, 1));
+    }
+
+    private void collectParquetFieldIds(GroupType groupType, List<Integer> out) {
+        for (Type field : groupType.getFields()) {
+            if (field.getId() != null) {
+                out.add(field.getId().intValue());
+            }
+            if (!field.isPrimitive()) {
+                collectParquetFieldIds(field.asGroupType(), out);
+            }
+        }
     }
 }

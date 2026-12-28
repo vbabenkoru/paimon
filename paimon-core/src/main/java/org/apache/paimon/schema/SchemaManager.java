@@ -118,6 +118,10 @@ public interface SchemaManager extends Serializable {
         SchemaManagerUtils.applyMove(newFields, move);
     }
 
+    static Schema applyFieldIdOneBased(Schema schema) {
+        return SchemaManagerUtils.applyFieldIdOneBased(schema);
+    }
+
     static boolean isUnchangedNormalizedKey(
             String key,
             @Nullable String oldValue,

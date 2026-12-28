@@ -6475,6 +6475,90 @@ public abstract class RESTCatalogTest extends CatalogTestBase {
     }
 
     @Test
+    public void testFieldIdOneBasedEmptyTableAndReplaceTable() throws Exception {
+        String db = "test_field_id_one_based_db";
+        catalog.createDatabase(db, true);
+
+        Identifier emptyId = Identifier.create(db, "empty_one_based");
+        catalog.createTable(
+                emptyId,
+                Schema.newBuilder().option(CoreOptions.FIELD_ID_ONE_BASED.key(), "true").build(),
+                false);
+        FileStoreTable emptyTable = (FileStoreTable) catalog.getTable(emptyId);
+        assertThat(emptyTable.schema().fields()).isEmpty();
+        assertThat(emptyTable.schema().highestFieldId()).isEqualTo(0);
+
+        catalog.alterTable(
+                emptyId,
+                Collections.singletonList(SchemaChange.addColumn("c1", DataTypes.INT())),
+                false);
+        FileStoreTable evolved = (FileStoreTable) catalog.getTable(emptyId);
+        assertThat(evolved.schema().fields()).extracting(DataField::id).containsExactly(1);
+
+        // Toggling field-id.one-based via RESTCatalog.replaceTable must fail client-side before
+        // issuing any /replace HTTP request.
+        java.lang.reflect.Field apiField = RESTCatalog.class.getDeclaredField("api");
+        apiField.setAccessible(true);
+        RESTApi originalApi = (RESTApi) apiField.get(catalog);
+        RESTApi spyApi = Mockito.spy(originalApi);
+        apiField.set(catalog, spyApi);
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    catalog.replaceTable(
+                                            emptyId,
+                                            Schema.newBuilder()
+                                                    .column("x", DataTypes.INT())
+                                                    .option(
+                                                            CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                                            "false")
+                                                    .build(),
+                                            false))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining(CoreOptions.FIELD_ID_ONE_BASED.key());
+            Mockito.verify(spyApi, Mockito.never()).replaceTable(Mockito.any(), Mockito.any());
+        } finally {
+            apiField.set(catalog, originalApi);
+        }
+
+        // Compatible 1-based replacement succeeds and shifts IDs to 1..N.
+        catalog.replaceTable(
+                emptyId,
+                Schema.newBuilder()
+                        .column("x", DataTypes.INT())
+                        .column("y", DataTypes.STRING())
+                        .option(CoreOptions.FIELD_ID_ONE_BASED.key(), "true")
+                        .build(),
+                false);
+        FileStoreTable replaced = (FileStoreTable) catalog.getTable(emptyId);
+        assertThat(replaced.schema().fields()).extracting(DataField::id).containsExactly(1, 2);
+
+        // Toggling a 0-based table to 1-based via replaceTable is also rejected client-side.
+        Identifier zeroId = Identifier.create(db, "zero_based");
+        catalog.createTable(
+                zeroId, Schema.newBuilder().column("a", DataTypes.INT()).build(), false);
+        apiField.set(catalog, spyApi);
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    catalog.replaceTable(
+                                            zeroId,
+                                            Schema.newBuilder()
+                                                    .column("a", DataTypes.INT())
+                                                    .option(
+                                                            CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                                            "true")
+                                                    .build(),
+                                            false))
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining(CoreOptions.FIELD_ID_ONE_BASED.key());
+            Mockito.verify(spyApi, Mockito.never()).replaceTable(Mockito.any(), Mockito.any());
+        } finally {
+            apiField.set(catalog, originalApi);
+        }
+    }
+
+    @Test
     public void testConflictRollback() throws Exception {
         doTestConflictRollback(false);
     }

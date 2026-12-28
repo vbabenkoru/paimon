@@ -38,6 +38,7 @@ import org.apache.paimon.schema.FileSystemSchemaManager;
 import org.apache.paimon.schema.Schema;
 import org.apache.paimon.schema.SchemaChange;
 import org.apache.paimon.schema.SchemaManager;
+import org.apache.paimon.schema.SchemaValidation;
 import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FormatTable;
@@ -71,6 +72,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.apache.paimon.CoreOptions.DATA_FILE_EXTERNAL_PATHS;
+import static org.apache.paimon.CoreOptions.FIELD_ID_ONE_BASED;
 import static org.apache.paimon.CoreOptions.GLOBAL_INDEX_EXTERNAL_PATH;
 import static org.apache.paimon.CoreOptions.PATH;
 import static org.apache.paimon.CoreOptions.TYPE;
@@ -556,6 +558,9 @@ public abstract class AbstractCatalog implements Catalog {
                             + "). Drop and re-create the table instead.");
         }
 
+        String fieldIdOneBased = FIELD_ID_ONE_BASED.key();
+        SchemaValidation.validateFieldIdOneBasedChange(
+                existing.options().get(fieldIdOneBased), newSchema.options().get(fieldIdOneBased));
         replaceTableImpl(identifier, (FileStoreTable) existing, newSchema);
     }
 
@@ -589,7 +594,9 @@ public abstract class AbstractCatalog implements Catalog {
         SchemaManager sm = existingTable.schemaManager();
         while (true) {
             TableSchema latest = sm.latestOrThrow("Cannot replace: schema chain is empty.");
-            TableSchema staged = TableSchema.create(latest.id() + 1, newSchema);
+            TableSchema staged =
+                    TableSchema.create(
+                            latest.id() + 1, SchemaManager.applyFieldIdOneBased(newSchema));
             if (sm.commit(staged)) {
                 return staged.id();
             }

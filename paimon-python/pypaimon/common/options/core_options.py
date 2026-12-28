@@ -136,6 +136,7 @@ class CoreOptions:
         "partition",
         "dynamic-bucket.initial-buckets",
         "force-lookup",
+        "field-id.one-based",
         "row-tracking.enabled",
         "data-evolution.enabled",
         "index-file-in-data-file-dir",

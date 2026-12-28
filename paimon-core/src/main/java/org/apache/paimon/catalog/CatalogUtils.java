@@ -156,6 +156,7 @@ public class CatalogUtils {
 
     public static void validateCreateTable(Schema schema, boolean dataTokenEnabled) {
         Options options = Options.fromMap(schema.options());
+        options.get(CoreOptions.FIELD_ID_ONE_BASED);
         checkArgument(
                 !options.get(AUTO_CREATE),
                 "The value of %s property should be %s.",

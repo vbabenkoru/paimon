@@ -1316,6 +1316,47 @@ public class SchemaManagerTest {
                         SchemaManager.isUnchangedNormalizedKey(
                                 "primary-key", "f0", "f0,f1", primaryKeys, partitionKeys))
                 .isFalse();
+        // field-id.one-based compares strictly parsed effective boolean values
+        assertThat(
+                        SchemaManager.isUnchangedNormalizedKey(
+                                CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                null,
+                                "false",
+                                primaryKeys,
+                                partitionKeys))
+                .isTrue();
+        assertThat(
+                        SchemaManager.isUnchangedNormalizedKey(
+                                CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                "TRUE",
+                                "true",
+                                primaryKeys,
+                                partitionKeys))
+                .isTrue();
+        assertThat(
+                        SchemaManager.isUnchangedNormalizedKey(
+                                CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                null,
+                                "true",
+                                primaryKeys,
+                                partitionKeys))
+                .isFalse();
+        assertThat(
+                        SchemaManager.isUnchangedNormalizedKey(
+                                CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                "true",
+                                "false",
+                                primaryKeys,
+                                partitionKeys))
+                .isFalse();
+        assertThat(
+                        SchemaManager.isUnchangedNormalizedKey(
+                                CoreOptions.FIELD_ID_ONE_BASED.key(),
+                                null,
+                                "yes",
+                                primaryKeys,
+                                partitionKeys))
+                .isFalse();
     }
 
     @Test

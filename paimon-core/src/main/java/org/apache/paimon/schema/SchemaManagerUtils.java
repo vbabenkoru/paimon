@@ -45,6 +45,7 @@ import org.apache.paimon.types.DataTypeCasts;
 import org.apache.paimon.types.MapType;
 import org.apache.paimon.types.ReassignFieldId;
 import org.apache.paimon.types.RowType;
+import org.apache.paimon.types.ShiftFieldId;
 import org.apache.paimon.utils.LazyField;
 import org.apache.paimon.utils.Preconditions;
 import org.apache.paimon.utils.StringUtils;
@@ -64,9 +65,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -154,15 +157,8 @@ final class SchemaManagerUtils {
                 if (!unchanged && CoreOptions.TYPE.key().equals(setOption.key())) {
                     throw new UnsupportedOperationException("Change 'type' is not supported yet.");
                 }
-                // reject even without snapshots: field ids are assigned once at creation,
-                // so changing the value later only makes the option lie about the schema
-                // (restating the effective value, e.g. an explicit default, stays allowed)
-                if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(setOption.key())
-                        && fieldIdOneBasedValue(oldValue) != fieldIdOneBasedValue(newValue)) {
-                    throw new UnsupportedOperationException(
-                            "Change '"
-                                    + CoreOptions.FIELD_ID_ONE_BASED.key()
-                                    + "' is not supported.");
+                if (!unchanged && CoreOptions.FIELD_ID_ONE_BASED.key().equals(setOption.key())) {
+                    SchemaValidation.validateFieldIdOneBasedChange(oldValue, newValue);
                 }
                 if (hasSnapshots.get() && !unchanged) {
                     checkAlterTableOption(oldOptions, setOption.key(), oldValue, newValue);
@@ -175,13 +171,11 @@ final class SchemaManagerUtils {
                 if (CoreOptions.TYPE.key().equals(removeOption.key())) {
                     throw new UnsupportedOperationException("Change 'type' is not supported yet.");
                 }
-                if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(removeOption.key())
-                        && fieldIdOneBasedValue(oldOptions.get(removeOption.key()))) {
-                    // removing the option while it is true changes the effective value
-                    throw new UnsupportedOperationException(
-                            "Change '"
-                                    + CoreOptions.FIELD_ID_ONE_BASED.key()
-                                    + "' is not supported.");
+                if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(removeOption.key())) {
+                    SchemaValidation.validateFieldIdOneBasedChange(
+                            oldOptions.get(removeOption.key()), null);
+                    newOptions.remove(removeOption.key());
+                    continue;
                 }
                 if (hasSnapshots.get()) {
                     checkResetTableOption(oldOptions, removeOption.key());
@@ -1027,6 +1021,23 @@ final class SchemaManagerUtils {
     }
 
     /**
+     * Shift 0-based field IDs by {@code +1} at table creation or replacement time when {@link
+     * CoreOptions#FIELD_ID_ONE_BASED} is enabled and field ID {@code 0} is present.
+     */
+    static Schema applyFieldIdOneBased(Schema schema) {
+        if (!Options.fromMap(schema.options()).get(CoreOptions.FIELD_ID_ONE_BASED)) {
+            return schema;
+        }
+        RowType rowType = schema.rowType();
+        Set<Integer> fieldIds = new HashSet<>();
+        rowType.collectFieldIds(fieldIds);
+        if (!fieldIds.contains(0)) {
+            return schema;
+        }
+        return schema.copy(ShiftFieldId.shift(rowType, 1));
+    }
+
+    /**
      * Whether an option change is a semantic no-op: 'primary-key'/'partition' are normalized into
      * dedicated schema fields (old value null), and 'type' compares case-insensitively, defaulting
      * when unset.
@@ -1058,6 +1069,14 @@ final class SchemaManagerUtils {
                     oldValue == null ? CoreOptions.TYPE.defaultValue().toString() : oldValue;
             return newValue.equalsIgnoreCase(effectiveOld);
         }
+        if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(key)) {
+            try {
+                return SchemaValidation.parseFieldIdOneBased(oldValue)
+                        == SchemaValidation.parseFieldIdOneBased(newValue);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+        }
         if (oldValue != null) {
             return false;
         }
@@ -1079,6 +1098,10 @@ final class SchemaManagerUtils {
 
     static void checkAlterTableOption(
             Map<String, String> options, String key, @Nullable String oldValue, String newValue) {
+        if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(key)) {
+            SchemaValidation.validateFieldIdOneBasedChange(oldValue, newValue);
+            return;
+        }
         if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
@@ -1171,6 +1194,10 @@ final class SchemaManagerUtils {
     }
 
     static void checkResetTableOption(Map<String, String> options, String key) {
+        if (CoreOptions.FIELD_ID_ONE_BASED.key().equals(key)) {
+            SchemaValidation.validateFieldIdOneBasedChange(options.get(key), null);
+            return;
+        }
         if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
@@ -1273,19 +1300,5 @@ final class SchemaManagerUtils {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    /**
-     * The effective value of {@link CoreOptions#FIELD_ID_ONE_BASED} for a raw option string, parsed
-     * strictly: an invalid value is rejected here instead of being persisted as an accidental
-     * {@code false} that the immutability check would then freeze forever.
-     */
-    private static boolean fieldIdOneBasedValue(@Nullable String value) {
-        if (value == null) {
-            return CoreOptions.FIELD_ID_ONE_BASED.defaultValue();
-        }
-        Options options = new Options();
-        options.setString(CoreOptions.FIELD_ID_ONE_BASED.key(), value);
-        return options.get(CoreOptions.FIELD_ID_ONE_BASED);
     }
 }
